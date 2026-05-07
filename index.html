@@ -1,0 +1,663 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Register Allocation Simulator - Strict OUT Sets</title>
+    <style>
+        :root {
+            --bg-dark: #0b1121;
+            --panel-bg: #1e293b;
+            --text-main: #f8fafc;
+            --text-muted: #94a3b8;
+            --accent-cyan: #0ea5e9;
+            --accent-red: #ef4444;
+            --border: #334155;
+            --node-unassigned: #475569;
+        }
+
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+
+        body { background-color: var(--bg-dark); color: var(--text-main); display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+
+        header { padding: 15px 30px; background: #0f172a; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; }
+        header h1 { color: var(--accent-cyan); font-size: 1.5rem; text-shadow: 0 0 10px rgba(14, 165, 233, 0.4); letter-spacing: 1px; }
+
+        main { display: flex; flex-direction: column; gap: 15px; padding: 15px; flex: 1; overflow: hidden; }
+
+        .top-panels { display: grid; grid-template-columns: 350px 1fr 1fr; gap: 15px; flex: 1; min-height: 0; }
+
+        .panel { background: var(--panel-bg); border: 1px solid var(--border); border-radius: 12px; padding: 15px; display: flex; flex-direction: column; box-shadow: 0 10px 30px rgba(0,0,0,0.5); }
+        h2 { font-size: 1.1rem; margin-bottom: 10px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 1px; }
+
+        textarea { width: 100%; height: 120px; background: #0f172a; color: var(--accent-cyan); border: 1px solid var(--border); padding: 10px; border-radius: 8px; font-family: monospace; font-size: 0.95rem; resize: none; outline: none; transition: 0.3s; }
+        textarea:focus { border-color: var(--accent-cyan); box-shadow: 0 0 15px rgba(14, 165, 233, 0.2); }
+
+        .controls, .playback-controls { display: flex; gap: 10px; margin-top: 10px; align-items: center; flex-wrap: wrap; }
+        input[type="number"] { width: 50px; background: #0f172a; color: white; border: 1px solid var(--border); padding: 8px; border-radius: 6px; text-align: center; }
+
+        button { flex: 1; background: var(--accent-cyan); color: #000; border: none; padding: 8px; border-radius: 6px; font-weight: bold; cursor: pointer; transition: 0.2s; }
+        button:hover:not(:disabled) { box-shadow: 0 0 15px rgba(14, 165, 233, 0.5); transform: translateY(-2px); }
+        button:disabled { background: #334155; color: #64748b; cursor: not-allowed; transform: none; box-shadow: none; }
+        .btn-playback { background: #3b82f6; color: white; }
+        
+        #step-status { margin-top: 10px; padding: 10px; background: #000000; border-radius: 6px; font-family: 'Consolas', 'Courier New', monospace; border: 1px solid var(--border); height: 300px; overflow-y: auto; font-size: 0.85rem; line-height: 1.5; box-shadow: inset 0 2px 10px rgba(0,0,0,0.5); scroll-behavior: smooth; }
+        #step-status div { margin-bottom: 4px; word-wrap: break-word; }
+        #step-status::-webkit-scrollbar { width: 8px; }
+        #step-status::-webkit-scrollbar-track { background: #0f172a; border-radius: 4px; }
+        #step-status::-webkit-scrollbar-thumb { background: #334155; border-radius: 4px; }
+        #step-status::-webkit-scrollbar-thumb:hover { background: #475569; }
+
+        .formulas { background: rgba(0,0,0,0.3); padding: 10px; border-radius: 6px; margin-bottom: 10px; border: 1px solid var(--border); display: flex; flex-direction: column; gap: 5px; font-family: monospace; font-size: 0.85rem; color: var(--text-muted); }
+        .formulas strong { color: var(--accent-cyan); }
+
+        .table-wrapper { overflow-y: auto; flex: 1; }
+        table { width: 100%; border-collapse: collapse; font-family: monospace; font-size: 0.85rem; }
+        th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--border); transition: background-color 0.3s; }
+        th { color: var(--accent-cyan); position: sticky; top: 0; background: var(--panel-bg); z-index: 5; }
+        tr.active-row { background-color: rgba(14, 165, 233, 0.2); }
+        .set-val { transition: color 0.3s, text-shadow 0.3s; }
+        .set-val.highlight { color: #ffffff !important; text-shadow: 0 0 8px #ffffff; font-weight: bold; }
+
+        #graph-container { flex: 1; position: relative; background: #0f172a; border-radius: 8px; border: 1px solid var(--border); overflow: hidden; cursor: crosshair; }
+        #edges { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none; }
+        
+        line.edge { stroke: rgba(148, 163, 184, 0.3); stroke-width: 2; opacity: 0; transition: opacity 0.4s, stroke 0.3s, stroke-width 0.3s; }
+        line.edge.visible { opacity: 1; }
+        line.edge.active-build { stroke: #ffffff; stroke-width: 4; z-index: 10; } 
+        line.edge.active { stroke: #ffffff; stroke-width: 3; }
+
+        .node { 
+            position: absolute; z-index: 2; min-width: 50px; max-width: 140px; height: 50px; padding: 0 12px; 
+            background: var(--panel-bg); border: 2px solid var(--node-unassigned); border-radius: 25px; 
+            display: flex; flex-direction: column; align-items: center; justify-content: center; 
+            transform: translate(-50%, -50%) scale(0); color: #94a3b8; font-weight: bold; font-size: 0.9rem; 
+            opacity: 0; pointer-events: none; transition: border-color 0.3s, box-shadow 0.3s, color 0.3s, transform 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275), opacity 0.4s; 
+            white-space: nowrap; 
+        }
+        
+        .node.visible { transform: translate(-50%, -50%) scale(1); opacity: 1; pointer-events: auto; cursor: grab; }
+        .node.visible:hover { filter: brightness(1.2); }
+        .node.dragging { cursor: grabbing !important; transform: translate(-50%, -50%) scale(1.2) !important; z-index: 20 !important; filter: brightness(1.5); }
+        .node > span:first-child { overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+        .node .reg-label { font-size: 0.6rem; color: transparent; margin-top: 2px; font-weight: normal; }
+        .node.colored { color: white; }
+        .node.active { color: white; transform: translate(-50%, -50%) scale(1.3) !important; z-index: 10; }
+        .node.active-build { border-color: #ffffff !important; box-shadow: 0 0 25px rgba(255, 255, 255, 0.8) !important; transform: translate(-50%, -50%) scale(1.15) !important; z-index: 5; color: white; }
+        .node.spill { color: white; animation: shake 0.4s ease-in-out infinite alternate !important; }
+
+        .bottom-panel { height: 220px; flex-shrink: 0; }
+        #gantt-chart { display: grid; gap: 4px 2px; align-items: center; overflow-y: auto; overflow-x: auto; padding-right: 10px; font-family: monospace; }
+        .gantt-header { color: var(--accent-cyan); font-weight: bold; text-align: center; border-bottom: 1px solid var(--border); padding: 5px; font-size: 0.85rem; transition: background-color 0.3s; }
+        .gantt-header.active-col { background-color: rgba(14, 165, 233, 0.3); color: #ffffff; border-radius: 4px; box-shadow: 0 -2px 10px rgba(14, 165, 233, 0.3); }
+        
+        .gantt-var { font-weight: bold; color: var(--text-muted); position: sticky; left: 0; background: var(--panel-bg); z-index: 10; padding: 0 10px; border-right: 1px solid var(--border); display: flex; align-items: center; justify-content: center; transition: color 0.3s; }
+        
+        .gantt-cell { height: 20px; background: rgba(255, 255, 255, 0.03); border-radius: 4px; transition: all 0.3s; }
+        .gantt-cell.live { background: var(--node-unassigned); box-shadow: inset 0 0 5px rgba(0,0,0,0.5); }
+        .active-glow { filter: brightness(1.2); transform: scaleY(1.15); z-index: 5; position: relative; }
+        .gantt-cell.active-col-bg { background: rgba(14, 165, 233, 0.15); border-radius: 2px; }
+        .gantt-cell.active-col-live { filter: brightness(1.3); outline: 1px solid rgba(14, 165, 233, 0.5); z-index: 2; position: relative; }
+
+        .highlight-build-cell { outline: 2px solid #ffffff; outline-offset: 1px; box-shadow: 0 0 15px 4px rgba(255, 255, 255, 0.8), inset 0 0 8px rgba(255, 255, 255, 0.6) !important; z-index: 15 !important; position: relative; border-radius: 2px; }
+
+        @keyframes shake { 0% { transform: translate(-50%, -50%) rotate(0deg) scale(1); } 25% { transform: translate(-54%, -46%) rotate(-5deg) scale(1.1); } 50% { transform: translate(-50%, -50%) rotate(0deg) scale(1.1); } 75% { transform: translate(-46%, -54%) rotate(5deg) scale(1.1); } 100% { transform: translate(-50%, -50%) rotate(0deg) scale(1); } }
+    </style>
+</head>
+<body>
+
+    <header>
+        <h1>Register Allocation Simulator</h1>
+    </header>
+
+    <main>
+        <div class="top-panels">
+            <div class="panel">
+                <h2>1. Control & Timeline Log</h2>
+                <textarea id="code-editor" spellcheck="false">
+a = b + c
+b = a + d
+c = b + e
+d = c + a
+f = a + b
+g = c + f
+h = d + g
+return d</textarea>
+                <div class="controls">
+                    <label>Registers (K):</label>
+                    <input type="number" id="reg-count" value="3" min="1" max="10">
+                    <button onclick="runSimulation()">Analyze</button>
+                </div>
+                <div class="playback-controls">
+                    <button id="btn-prev" class="btn-playback" onclick="prevStep()" disabled>⏪ Prev</button>
+                    <button id="btn-play" class="btn-playback" onclick="togglePlay()" disabled>▶ Play</button>
+                    <button id="btn-next" class="btn-playback" onclick="nextStep()" disabled>Next ⏩</button>
+                </div>
+                <div id="step-status">Click 'Analyze' to begin...</div>
+            </div>
+
+            <div class="panel">
+                <h2>2. Liveness Analysis</h2>
+                <div class="table-wrapper">
+                    <table>
+                        <thead>
+                            <tr><th>#</th><th>USE</th><th>DEF</th><th>IN</th><th>OUT</th></tr>
+                        </thead>
+                        <tbody id="liveness-body"></tbody>
+                    </table>
+                </div>
+                <div class="formulas">
+                    <div><strong>IN[n]</strong> = USE[n] ∪ (OUT[n] - DEF[n])</div>
+                    <div><strong>OUT[n]</strong> = ∪ IN[successors]</div>
+                </div>
+            </div>
+
+            <div class="panel">
+                <h2>3. Interference Graph</h2>
+                <div id="graph-container">
+                    <svg id="edges"></svg>
+                    <div id="nodes-container"></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="panel bottom-panel">
+            <h2>4. Live Range Timeline (Strict OUT Sets)</h2>
+            <div id="gantt-chart"></div>
+        </div>
+    </main>
+
+    <script>
+        const regColors = [
+            '#0ea5e9', '#a855f7', '#22c55e', '#f97316', '#ec4899', 
+            '#eab308', '#14b8a6', '#6366f1', '#f43f5e', '#8b5cf6'
+        ];
+
+        let allSteps = [];
+        let currentStepIndex = 0;
+        let playInterval = null;
+
+        let animationFrameId = null;
+        let physicsNodes = [];
+        let physicsEdges = [];
+        let domNodes = {};
+        let globalAllNodes = [];
+
+        let draggedNode = null;
+        let mouseX = 0;
+        let mouseY = 0;
+
+        function parseCode(code) {
+            const lines = code.split('\n').map(l => l.trim()).filter(l => l !== '');
+            return lines.map((line, idx) => {
+                const parts = line.split('=');
+                const def = parts[0] ? parts[0].trim() : null;
+                const uses = parts[1] ? parts[1].match(/[a-zA-Z_]\w*/g) || [] : [];
+                return { id: idx + 1, line, def, uses };
+            });
+        }
+
+        function computeLiveness(instructions) {
+            let inSets = instructions.map(() => new Set());
+            let outSets = instructions.map(() => new Set());
+            let changed = true;
+
+            while (changed) {
+                changed = false;
+                for (let i = instructions.length - 1; i >= 0; i--) {
+                    let inst = instructions[i];
+                    let oldInSize = inSets[i].size, oldOutSize = outSets[i].size;
+                    if (i < instructions.length - 1) outSets[i] = new Set(inSets[i + 1]);
+                    let newIn = new Set(inst.uses);
+                    for (let v of outSets[i]) { if (v !== inst.def) newIn.add(v); }
+                    inSets[i] = newIn;
+                    if (inSets[i].size !== oldInSize || outSets[i].size !== oldOutSize) changed = true;
+                }
+            }
+            return { inSets, outSets };
+        }
+
+        function generateUnifiedTimeline(instructions, k) {
+            let steps = [];
+            
+            let { inSets, outSets } = computeLiveness(instructions);
+            let nodesSet = new Set();
+            instructions.forEach(inst => {
+                if (inst.def) nodesSet.add(inst.def);
+                inst.uses.forEach(u => nodesSet.add(u));
+            });
+            let allNodes = Array.from(nodesSet).sort();
+
+            let allEdgesMap = new Map();
+            // USER REQUEST: Use OUT sets to build the interference graph
+            for (let i = outSets.length - 1; i >= 0; i--) {
+                let arr = Array.from(outSets[i]);
+                for (let j = 0; j < arr.length; j++) {
+                    for (let m = j + 1; m < arr.length; m++) {
+                        let u = arr[j], v = arr[m];
+                        if (u > v) [u, v] = [v, u];
+                        let edgeName = `${u}-${v}`;
+                        if (!allEdgesMap.has(edgeName)) {
+                            allEdgesMap.set(edgeName, { u: u, v: v, instNumber: i + 1, name: edgeName });
+                        }
+                    }
+                }
+            }
+
+            let visibleNodes = [];
+            let visibleEdges = [];
+            let currentLivenessState = instructions.map(() => ({ in: [], out: [] }));
+            let colors = {};
+            let spills = [];
+
+            const createStep = (desc, highlights = {}) => {
+                return {
+                    desc,
+                    activeInst: highlights.activeInst !== undefined ? highlights.activeInst : null,
+                    highlightNodes: highlights.highlightNodes || [],
+                    highlightEdge: highlights.highlightEdge || null,
+                    activeAllocationNode: highlights.activeAllocationNode || null,
+                    visibleNodes: [...visibleNodes],
+                    visibleEdges: [...visibleEdges],
+                    livenessState: JSON.parse(JSON.stringify(currentLivenessState)),
+                    colors: {...colors},
+                    spills: [...spills]
+                };
+            };
+
+            steps.push(createStep("Initialization complete. Starting backward Liveness Analysis..."));
+
+            for (let i = instructions.length - 1; i >= 0; i--) {
+                currentLivenessState[i].out = Array.from(outSets[i]);
+                steps.push(createStep(`[Inst ${i+1}] Computed OUT set.`, { activeInst: i }));
+
+                currentLivenessState[i].in = Array.from(inSets[i]);
+                steps.push(createStep(`[Inst ${i+1}] Computed IN set based on USE and OUT.`, { activeInst: i }));
+            }
+
+            steps.push(createStep("Liveness complete. Beginning Interference Graph construction..."));
+
+            allNodes.forEach(n => {
+                visibleNodes.push(n);
+                steps.push(createStep(`Found variable '${n}'. Adding node to graph.`, { highlightNodes: [n] }));
+            });
+
+            Array.from(allEdgesMap.values()).forEach(e => {
+                visibleEdges.push(e.name);
+                steps.push(createStep(
+                    `[Inst ${e.instNumber}] Variables '${e.u}' and '${e.v}' overlap in OUT set. Drawing interference edge.`, 
+                    { activeInst: e.instNumber - 1, highlightNodes: [e.u, e.v], highlightEdge: e.name }
+                ));
+            });
+
+            let adj = {};
+            allNodes.forEach(n => adj[n] = []);
+            Array.from(allEdgesMap.values()).forEach(e => { adj[e.u].push(e.v); adj[e.v].push(e.u); });
+            let sortedNodes = [...allNodes].sort((a, b) => adj[b].length - adj[a].length);
+
+            steps.push(createStep(`Graph complete. Starting Register Allocation for K=${k}...`));
+
+            sortedNodes.forEach(n => {
+                let neighborColors = new Set(adj[n].map(neighbor => colors[neighbor]).filter(c => c !== undefined));
+                let assigned = false;
+
+                steps.push(createStep(`Evaluating variable '${n}'...`, { activeAllocationNode: n }));
+
+                for (let c = 1; c <= k; c++) {
+                    if (!neighborColors.has(c)) {
+                        colors[n] = c;
+                        assigned = true;
+                        steps.push(createStep(`Assigned Register R${c} to '${n}'.`, { activeAllocationNode: n }));
+                        break;
+                    }
+                }
+
+                if (!assigned) {
+                    spills.push(n);
+                    steps.push(createStep(`No registers available! Spilling '${n}' to memory.`, { activeAllocationNode: n }));
+                }
+            });
+
+            steps.push(createStep("Allocation Process Complete."));
+            return { steps, allNodes, allEdges: Array.from(allEdgesMap.values()) };
+        }
+
+        function initTable(instructions) {
+            const tbody = document.getElementById('liveness-body');
+            tbody.innerHTML = instructions.map((inst, i) => `
+                <tr id="row-${i}">
+                    <td>${inst.id}</td>
+                    <td>${inst.uses.join(', ')}</td>
+                    <td>${inst.def || ''}</td>
+                    <td id="in-${i}" class="set-val" style="color: #a78bfa"></td>
+                    <td id="out-${i}" class="set-val" style="color: #34d399"></td>
+                </tr>
+            `).join('');
+        }
+
+        const containerDom = document.getElementById('graph-container');
+        containerDom.addEventListener('mousemove', (e) => {
+            if (draggedNode) {
+                const rect = containerDom.getBoundingClientRect();
+                mouseX = e.clientX - rect.left;
+                mouseY = e.clientY - rect.top;
+            }
+        });
+        containerDom.addEventListener('mouseup', () => {
+            if (draggedNode) {
+                draggedNode.dom.classList.remove('dragging');
+                draggedNode = null;
+            }
+        });
+        containerDom.addEventListener('mouseleave', () => {
+            if (draggedNode) {
+                draggedNode.dom.classList.remove('dragging');
+                draggedNode = null;
+            }
+        });
+
+        function initGraphPhysics(allNodes, allEdges) {
+            const svg = document.getElementById('edges');
+            const nodesContainer = document.getElementById('nodes-container');
+            const width = containerDom.clientWidth;
+            const height = containerDom.clientHeight;
+
+            svg.innerHTML = '';
+            nodesContainer.innerHTML = '';
+            domNodes = {};
+            physicsNodes = [];
+            physicsEdges = [];
+
+            if (animationFrameId) cancelAnimationFrame(animationFrameId);
+
+            allNodes.forEach(n => {
+                let div = document.createElement('div');
+                div.className = 'node'; 
+                div.innerHTML = `<span>${n}</span><span class="reg-label" id="lbl-${n}"></span>`;
+                nodesContainer.appendChild(div);
+                domNodes[n] = div;
+
+                let physNode = {
+                    id: n, dom: div, isVisible: false,
+                    x: width / 2 + (Math.random() * 20 - 10), 
+                    y: height / 2 + (Math.random() * 20 - 10), 
+                    vx: 0, vy: 0
+                };
+                physicsNodes.push(physNode);
+
+                div.addEventListener('mousedown', (e) => {
+                    if (!physNode.isVisible) return;
+                    draggedNode = physNode;
+                    const rect = containerDom.getBoundingClientRect();
+                    mouseX = e.clientX - rect.left;
+                    mouseY = e.clientY - rect.top;
+                    div.classList.add('dragging');
+                });
+            });
+
+            allEdges.forEach(e => {
+                let line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+                line.setAttribute('class', 'edge');
+                svg.appendChild(line);
+
+                physicsEdges.push({
+                    id: e.name, dom: line, isVisible: false,
+                    source: physicsNodes.find(n => n.id === e.u),
+                    target: physicsNodes.find(n => n.id === e.v)
+                });
+            });
+
+            function tick() {
+                for (let i = 0; i < physicsNodes.length; i++) {
+                    let n1 = physicsNodes[i];
+                    if (!n1.isVisible) continue;
+
+                    for (let j = i + 1; j < physicsNodes.length; j++) {
+                        let n2 = physicsNodes[j];
+                        if (!n2.isVisible) continue;
+
+                        let dx = n1.x - n2.x, dy = n1.y - n2.y;
+                        let dist = Math.sqrt(dx * dx + dy * dy) || 1;
+                        if (dist < 400) { 
+                            let force = 1200 / dist; 
+                            n1.vx += (dx / dist) * force * 0.1; n1.vy += (dy / dist) * force * 0.1;
+                            n2.vx -= (dx / dist) * force * 0.1; n2.vy -= (dy / dist) * force * 0.1;
+                        }
+                    }
+                    n1.vx += (width / 2 - n1.x) * 0.005; n1.vy += (height / 2 - n1.y) * 0.005;
+                }
+
+                physicsEdges.forEach(e => {
+                    if (!e.isVisible) return; 
+                    let dx = e.target.x - e.source.x, dy = e.target.y - e.source.y;
+                    let dist = Math.sqrt(dx * dx + dy * dy) || 1;
+                    let force = (dist - 200) * 0.05; 
+                    e.source.vx += (dx / dist) * force; e.source.vy += (dy / dist) * force;
+                    e.target.vx -= (dx / dist) * force; e.target.vy -= (dy / dist) * force;
+                });
+
+                physicsNodes.forEach(n => {
+                    if (n === draggedNode) {
+                        n.x = mouseX;
+                        n.y = mouseY;
+                        n.vx = 0;
+                        n.vy = 0;
+                    } else {
+                        n.x += n.vx; n.y += n.vy; 
+                        n.vx *= 0.8; n.vy *= 0.8; 
+                    }
+                    
+                    n.x = Math.max(70, Math.min(width - 70, n.x));
+                    n.y = Math.max(30, Math.min(height - 30, n.y));
+                    
+                    if (n.isVisible) {
+                        n.dom.style.left = `${n.x}px`;
+                        n.dom.style.top = `${n.y}px`;
+                    }
+                });
+
+                physicsEdges.forEach(e => {
+                    if (e.isVisible) {
+                        e.dom.setAttribute('x1', e.source.x); e.dom.setAttribute('y1', e.source.y);
+                        e.dom.setAttribute('x2', e.target.x); e.dom.setAttribute('y2', e.target.y);
+                    }
+                });
+
+                animationFrameId = requestAnimationFrame(tick);
+            }
+            tick();
+        }
+
+        function renderLogDisplay() {
+            const statusContainer = document.getElementById('step-status');
+            statusContainer.innerHTML = '';
+            for (let i = 0; i <= currentStepIndex; i++) {
+                let logEntry = document.createElement('div');
+                logEntry.innerText = `[${i}] ${allSteps[i].desc}`;
+                if (i === currentStepIndex) {
+                    logEntry.style.color = '#ffffff';
+                    logEntry.style.fontWeight = 'bold';
+                    logEntry.style.textShadow = '0 0 5px rgba(255, 255, 255, 0.5)';
+                } else { logEntry.style.color = '#64748b'; }
+                statusContainer.appendChild(logEntry);
+            }
+            statusContainer.scrollTop = statusContainer.scrollHeight;
+        }
+
+        function renderGanttChart(step) {
+            const numInst = step.livenessState.length;
+            const container = document.getElementById('gantt-chart');
+            
+            container.style.gridTemplateColumns = `50px repeat(${numInst}, 1fr)`;
+            
+            let html = '';
+            html += `<div class="gantt-var" style="border-bottom: 1px solid var(--border)">Var</div>`;
+            for(let i=0; i<numInst; i++) {
+                let activeClass = (step.activeInst === i) ? 'active-col' : '';
+                html += `<div class="gantt-header ${activeClass}">Inst ${i+1}</div>`;
+            }
+
+            globalAllNodes.forEach(n => {
+                let isAllocActive = (step.activeAllocationNode === n);
+                let isBuildActive = step.highlightNodes.includes(n);
+                
+                let textColor = (isAllocActive || isBuildActive) ? '#ffffff' : 'var(--text-main)';
+                let textShadow = (isAllocActive || isBuildActive) ? '0 0 8px #ffffff' : 'none';
+                
+                html += `<div class="gantt-var" style="color: ${textColor}; text-shadow: ${textShadow}">${n}</div>`;
+
+                let hexColor = '';
+                let shadow = '';
+                if (step.colors[n]) {
+                    let regNum = step.colors[n];
+                    hexColor = regColors[(regNum - 1) % regColors.length];
+                    shadow = `0 0 10px ${hexColor}80`;
+                } else if (step.spills.includes(n)) {
+                    hexColor = 'var(--accent-red)';
+                    shadow = `0 0 10px rgba(239, 68, 68, 0.6)`;
+                }
+
+                for(let i=0; i<numInst; i++) {
+                    let state = step.livenessState[i];
+                    
+                    // USER REQUEST: STRICTLY MAP THE OUT SET
+                    let isLive = state.out.includes(n); 
+                    
+                    let isActiveCol = (step.activeInst === i);
+                    let isConnectingNow = isActiveCol && step.highlightNodes.includes(n);
+                    
+                    if (isLive) {
+                        let styleStr = hexColor ? `background: ${hexColor}; box-shadow: ${shadow};` : '';
+                        let extraClasses = [];
+                        
+                        if (isAllocActive) extraClasses.push('active-glow');
+                        if (isConnectingNow) extraClasses.push('highlight-build-cell');
+                        else if (isActiveCol) extraClasses.push('active-col-live'); 
+                        
+                        html += `<div class="gantt-cell live ${extraClasses.join(' ')}" style="${styleStr}"></div>`;
+                    } else {
+                        let emptyClass = isActiveCol ? 'active-col-bg' : '';
+                        html += `<div class="gantt-cell ${emptyClass}"></div>`;
+                    }
+                }
+            });
+
+            container.innerHTML = html;
+        }
+
+        function renderStep() {
+            if (!allSteps.length) return;
+            const step = allSteps[currentStepIndex];
+            
+            renderLogDisplay();
+            renderGanttChart(step);
+            
+            document.getElementById('btn-prev').disabled = currentStepIndex === 0;
+            document.getElementById('btn-next').disabled = currentStepIndex === allSteps.length - 1;
+            if (currentStepIndex === allSteps.length - 1 && playInterval) togglePlay(); 
+
+            step.livenessState.forEach((state, i) => {
+                let row = document.getElementById(`row-${i}`);
+                let inTd = document.getElementById(`in-${i}`);
+                let outTd = document.getElementById(`out-${i}`);
+                
+                if (step.activeInst === i) {
+                    row.classList.add('active-row');
+                    inTd.classList.add('highlight');
+                    outTd.classList.add('highlight');
+                    row.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                } else {
+                    row.classList.remove('active-row');
+                    inTd.classList.remove('highlight');
+                    outTd.classList.remove('highlight');
+                }
+                inTd.innerText = state.in.join(', ');
+                outTd.innerText = state.out.join(', ');
+            });
+
+            physicsNodes.forEach(n => { n.isVisible = step.visibleNodes.includes(n.id); });
+            physicsEdges.forEach(e => { e.isVisible = step.visibleEdges.includes(e.id); });
+
+            Object.keys(domNodes).forEach(nodeId => {
+                let dom = domNodes[nodeId];
+                let lbl = document.getElementById(`lbl-${nodeId}`);
+                let isBuildingHighlight = step.highlightNodes.includes(nodeId);
+                let isAllocActive = (step.activeAllocationNode === nodeId);
+                
+                dom.className = step.visibleNodes.includes(nodeId) ? 'node visible' : 'node';
+                if (draggedNode && draggedNode.id === nodeId) dom.classList.add('dragging');
+
+                dom.style.borderColor = ''; dom.style.boxShadow = '';
+                lbl.style.color = ''; lbl.innerText = '';
+
+                if (step.colors[nodeId]) {
+                    let regNum = step.colors[nodeId];
+                    let hexColor = regColors[(regNum - 1) % regColors.length];
+                    dom.classList.add('colored');
+                    dom.style.borderColor = hexColor;
+                    dom.style.boxShadow = isAllocActive ? `0 0 25px ${hexColor}` : `0 0 15px ${hexColor}80`;
+                    lbl.style.color = hexColor; lbl.innerText = `R${regNum}`;
+                } else if (step.spills.includes(nodeId)) {
+                    dom.classList.add('spill');
+                    dom.style.borderColor = 'var(--accent-red)';
+                    dom.style.boxShadow = isAllocActive ? `0 0 25px var(--accent-red)` : `0 0 20px rgba(239, 68, 68, 0.6)`;
+                    lbl.style.color = 'var(--accent-red)'; lbl.innerText = 'SPILL';
+                } else if (isAllocActive) {
+                    dom.style.borderColor = '#ffffff'; dom.style.boxShadow = `0 0 25px rgba(255, 255, 255, 0.7)`;
+                }
+
+                if (isBuildingHighlight) dom.classList.add('active-build');
+                if (isAllocActive) dom.classList.add('active');
+            });
+
+            physicsEdges.forEach(e => {
+                e.dom.className.baseVal = e.isVisible ? 'edge visible' : 'edge';
+                if (step.highlightEdge === e.id) e.dom.classList.add('active-build');
+                if (step.activeAllocationNode && (e.source.id === step.activeAllocationNode || e.target.id === step.activeAllocationNode)) {
+                    e.dom.classList.add('active');
+                }
+            });
+        }
+
+        function nextStep() { if (currentStepIndex < allSteps.length - 1) { currentStepIndex++; renderStep(); } }
+        function prevStep() { if (currentStepIndex > 0) { currentStepIndex--; renderStep(); } }
+
+        function togglePlay() {
+            const btn = document.getElementById('btn-play');
+            if (playInterval) {
+                clearInterval(playInterval); playInterval = null;
+                btn.innerText = '▶ Play';
+            } else {
+                if(currentStepIndex === allSteps.length - 1) currentStepIndex = 0; 
+                playInterval = setInterval(nextStep, 600);
+                btn.innerText = '⏸ Pause';
+            }
+        }
+
+        function runSimulation() {
+            if (playInterval) { clearInterval(playInterval); playInterval = null; }
+            document.querySelectorAll('.btn-playback').forEach(btn => btn.disabled = true);
+            document.getElementById('btn-play').innerText = '▶ Play';
+
+            const code = document.getElementById('code-editor').value;
+            const k = parseInt(document.getElementById('reg-count').value);
+
+            const instructions = parseCode(code);
+            initTable(instructions);
+
+            const result = generateUnifiedTimeline(instructions, k);
+            allSteps = result.steps;
+            globalAllNodes = result.allNodes;
+            currentStepIndex = 0;
+
+            initGraphPhysics(result.allNodes, result.allEdges);
+
+            document.querySelectorAll('.btn-playback').forEach(btn => btn.disabled = false);
+            renderStep();
+            
+            togglePlay();
+        }
+
+    </script>
+</body>
+</html>
